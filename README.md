@@ -1,22 +1,33 @@
 # LinkedIn Easy Apply Job Tracker
 
-A small, browser-based tracker for a human-reviewed LinkedIn job search. Open `index.html` in a current browser; no build tools or dependencies are required. The app stores tracker entries in that browser's local storage and exports a CSV report.
+A lightweight browser app for tracking reviewed LinkedIn job opportunities, applications, missed roles, and recruiter outreach.
+
+## Clone and run
+
+```powershell
+git clone https://github.com/samkhan12/linkedin-easy-apply-tracker.git
+cd linkedin-easy-apply-tracker
+```
+
+Open `index.html` in a current browser. No build tools or dependencies are required. The tracker stores entries in that browser's local storage and exports a CSV report.
 
 ## Search settings
 
 - Target titles: QA Lead, QA Manager, Functional Lead, Senior QA, Senior QA Lead
-- Date posted: Past week
+- Date posted: Past Week
 - Easy Apply: Required
 
-## Use
+## Files
 
-1. Search LinkedIn directly using the filters above.
-2. Add roles you review to the tracker. Record applications, missed roles and reasons, recruiter contact source, and message status.
-3. Apply on LinkedIn and send any recruiter message yourself after reviewing it.
-4. Select **Export report CSV** for a report of all tracked roles.
+- `app.js`, `index.html`, `styles.css`: runnable tracker
+- `config/`: search settings and target titles
+- `reports/application_report.csv`: report columns for applications, missed roles, and recruiter outreach
+- `templates/`: recruiter message draft
+- `.github/ISSUE_TEMPLATE/`: job card template
+- `board.csv`: starter board data
 
-This app does not log in to LinkedIn, store credentials, scrape profiles, submit applications, send messages, or disguise automated activity. Data stays in local storage for the current browser profile. Export a backup before clearing browser data.
+The GitHub Project board linked to this repository has To review, Ready to apply, Applied, Follow-up, Closed, and Missed statuses.
 
-## GitHub project setup
+## Manual workflow and privacy
 
-Create a private GitHub repository, add these files, and create a Project board with `To review`, `Ready to apply`, `Applied`, `Follow-up`, `Closed`, and `Missed` statuses. The workspace copy is initialized as a local Git repository but has not been pushed to GitHub because no GitHub connection is available in this chat.
+Search LinkedIn, submit applications, and send recruiter messages yourself. This app does not log in to LinkedIn, store credentials, scrape profiles, submit applications, send messages, or disguise automated activity. Keep the repository private and never add passwords or session cookies.
