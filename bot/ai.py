@@ -1,9 +1,10 @@
 """AI helpers: resume -> profile, and answers for unknown application questions."""
-import json, os, re
+import hashlib, json, os, re
 from pathlib import Path
 import yaml
 
 CACHE = Path("answers_cache.json")
+ANSWER_PROMPT_VERSION = "qa-scenarios-v2"
 AI = {"provider": "none", "model": "llama3.2", "url": "http://localhost:11434"}
 
 
@@ -98,17 +99,33 @@ def _cache():
 def answer(profile, question, options, job):
     """Answer one form question. Returns a string, or None if unknown / no API key.
     Answers are cached in answers_cache.json so you can review and correct them."""
-    key = question.lower().strip() + "|" + "|".join(options or [])
+    profile_hash = hashlib.sha256(
+        json.dumps(profile, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()
+    key = "|".join((
+        ANSWER_PROMPT_VERSION,
+        question.lower().strip(),
+        *(options or []),
+        job.get("title", ""),
+        job.get("company", ""),
+        profile_hash,
+    ))
     cache = _cache()
     if key in cache:
         return cache[key]
     if not enabled():
         return None
     system = ("You fill in job application forms for the candidate described in PROFILE. "
-              "Use only facts from the profile; sensible inferences are fine (e.g. years with a related tool) "
-              "but never invent credentials, employers or numbers. Output ONLY the answer text. "
+              "Use only supported facts from the profile. Never guess legal eligibility, education, "
+              "licenses, certifications, salary, notice period, demographics, or personal preferences. "
+              "Never invent credentials, employers, or numbers, and never choose an option randomly. "
+              "Output ONLY the answer text. "
               "If OPTIONS are given, output exactly one option verbatim. For numeric questions output digits only. "
-              "For open text keep it under 60 words. If it cannot be answered from the profile, output UNKNOWN.")
+              "Read the entire question carefully. For hypothetical or scenario-based QA/testing questions, "
+              "give a practical, concise approach grounded in the candidate's QA profile (requirements, risks, "
+              "positive/negative and boundary cases, automation where appropriate, defect reporting, and retesting). "
+              "Do not present hypothetical actions as past experience. For open text keep it under 60 words. "
+              "If a personal fact cannot be answered from the profile, output UNKNOWN.")
     prompt = (f"PROFILE:\n{json.dumps(profile)}\n\nJOB: {job.get('title')} at {job.get('company')}\n"
               f"QUESTION: {question}\nOPTIONS: {options or 'none (free text)'}")
     try:

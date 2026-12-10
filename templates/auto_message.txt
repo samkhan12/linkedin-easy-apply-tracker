@@ -1,4 +1,1 @@
-Hi {recruiter_first}, I have just applied for the {title} role at {company}: {link}
-I have {years}+ years of experience in QA and test leadership, and I think my background fits this role well.
-Thank you for your time. I would be happy to share more about my experience.
-Best, {my_name}
+Please consider my profile for this job role as have applied successfully

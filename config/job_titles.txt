@@ -1,5 +1,10 @@
 QA Lead
+Quality Assurance Lead
+Test Lead
 QA Manager
 Functional Lead
 Senior QA
 Senior QA Lead
+Quality Assurance Engineer
+QA Engineer
+Software Tester
