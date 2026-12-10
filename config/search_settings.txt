@@ -1,0 +1,11 @@
+Search settings
+==============
+Date posted: Past week
+Easy Apply: Required
+Target titles: config/job_titles.txt
+
+Process boundary
+================
+Use LinkedIn directly for login and search. A person reviews every result, completes each application, and sends any recruiter note. This project does not store credentials, automate LinkedIn sessions, submit applications, send messages, or disguise activity.
+
+For every search result, record one row in reports/application_report.csv. Mark jobs you chose not to apply to as Missed and give a short reason. Mark each recruiter message as Drafted, Sent by user, Not available, or Skipped, and include the public source where recruiter details appeared.
