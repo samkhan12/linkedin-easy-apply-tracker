@@ -1,0 +1,15 @@
+# Copy to profile.yaml. Anything set here overrides what AI extracts from the resume.
+first_name: Sam
+last_name: Khan
+email: you@example.com
+phone: "9999999999"
+phone_country_code: "India (+91)"
+city: Lucknow
+total_years_experience: 8
+skills_years: {selenium: 6, jira: 8, api testing: 6, automation: 6, agile: 7}
+notice_period_days: 30
+current_salary: ""
+expected_salary: ""
+requires_sponsorship: false
+work_authorized: true
+willing_to_relocate: false

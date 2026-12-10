@@ -1,0 +1,1319 @@
+From 6d93365d902e589d2ba2efa3e62c8878948e9347 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 10:23:57 +0000
+Subject: [PATCH 1/3] Add Playwright auto-apply bot, CSV import in tracker,
+ shared config
+
+---
+ .gitignore                 |  11 ++
+ README.md                  |  32 ++++-
+ app.js                     |  11 +-
+ bot/ai.py                  |  95 ++++++++++++++
+ bot/apply.py               | 245 +++++++++++++++++++++++++++++++++++++
+ bot/linkedin.py            |  86 +++++++++++++
+ bot/main.py                | 114 +++++++++++++++++
+ bot/messenger.py           |  67 ++++++++++
+ bot/profile.example.yaml   |  15 +++
+ bot/requirements.txt       |   5 +
+ bot/tracker.py             | 132 ++++++++++++++++++++
+ config/bot_settings.yaml   |  24 ++++
+ config/search_settings.txt |   8 +-
+ index.html                 |   6 +-
+ templates/auto_message.txt |   4 +
+ 15 files changed, 842 insertions(+), 13 deletions(-)
+ create mode 100644 bot/ai.py
+ create mode 100644 bot/apply.py
+ create mode 100644 bot/linkedin.py
+ create mode 100644 bot/main.py
+ create mode 100644 bot/messenger.py
+ create mode 100644 bot/profile.example.yaml
+ create mode 100644 bot/requirements.txt
+ create mode 100644 bot/tracker.py
+ create mode 100644 config/bot_settings.yaml
+ create mode 100644 templates/auto_message.txt
+
+diff --git a/.gitignore b/.gitignore
+index 15a1699..ff2ca60 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -3,3 +3,14 @@ Thumbs.db
+ .env
+ *.pem
+ secrets*
++
++# Auto-apply bot: never commit these (they contain your LinkedIn session and personal data)
++.session/
++bot/__pycache__/
++data/
++resume/
++profile.json
++profile.yaml
++answers_cache.json
++reports/report_*.html
++reports/report_*.csv
+diff --git a/README.md b/README.md
+index 5f4bc83..8af198b 100644
+--- a/README.md
++++ b/README.md
+@@ -28,6 +28,32 @@ Open `index.html` in a current browser. No build tools or dependencies are requi
+ 
+ The GitHub Project board linked to this repository has To review, Ready to apply, Applied, Follow-up, Closed, and Missed statuses.
+ 
+-## Manual workflow and privacy
+-
+-Search LinkedIn, submit applications, and send recruiter messages yourself. This app does not log in to LinkedIn, store credentials, scrape profiles, submit applications, send messages, or disguise automated activity. Keep the repository private and never add passwords or session cookies.
++## Auto-apply bot (`bot/`)
++
++Runs in your own visible Chrome window via Playwright. Flow:
++
++1. **Login once.** You log in by hand the first time; the session is kept in `.session/` (git-ignored).
++2. **Search** every title in `config/job_titles.txt` with Past week + Easy Apply.
++3. **Apply.** Fills each Easy Apply step from your profile, data extracted from your resume by AI, and AI answers for unknown questions (cached in `answers_cache.json` for review). Jobs with unanswerable required fields are skipped and logged as Missed with a reason.
++4. **Message the recruiter** found under "Meet the hiring team", using `templates/auto_message.txt` (title, company, link).
++5. **Report.** `reports/report_<run>.html` plus rows appended to `reports/application_report.csv` and `board.csv`. Use "Import bot report CSV" in `index.html` to view them in the tracker.
++
++```powershell
++pip install -r bot/requirements.txt
++playwright install chromium
++copy bot\profile.example.yaml profile.yaml    # fill in your real answers
++# put your resume at resume/resume.pdf, set ANTHROPIC_API_KEY for AI features
++python bot/main.py setup                       # AI reads resume -> profile.json (review it)
++python bot/main.py run --dry-run --max 3       # start here: fills forms, submits and sends nothing
++python bot/main.py run                         # real run
++python bot/main.py report --all
++```
++
++Settings: `config/bot_settings.yaml` (limits, filters, delays). Defaults are conservative (20 applications per run, 30 per day, random delays).
++
++## Privacy and risks
++
++- Never commit `.session/`, `profile.yaml`, `profile.json`, `resume/` or `answers_cache.json` (all git-ignored). Keep the repository private.
++- LinkedIn's terms restrict automated activity and can lead to account restrictions. Use at your own risk; the bot does not bypass CAPTCHAs or security checks and pauses for you instead.
++- Recruiter messages may be unavailable without Premium; the report then shows "Not available".
++- Review the first dry-run results and `answers_cache.json` before a real run.
+diff --git a/app.js b/app.js
+index e2e5188..9639f05 100644
+--- a/app.js
++++ b/app.js
+@@ -19,10 +19,17 @@ function render(){
+  document.querySelector('#empty-state').hidden=visible.length>0;
+  document.querySelector('#row-count').textContent=`${visible.length} shown · ${jobs.length} total`;
+  const count=s=>jobs.filter(j=>j.status===s).length;
+- document.querySelector('#summary').innerHTML=[['Applied',count('Applied')],['Missed',count('Missed')],['Follow-up',count('Follow-up')],['Messages sent by you',jobs.filter(j=>j.messageStatus==='Sent by user').length]].map(([n,v])=>`<div class="stat"><strong>${v}</strong><span>${n}</span></div>`).join('');
++ document.querySelector('#summary').innerHTML=[['Applied',count('Applied')],['Missed',count('Missed')],['Follow-up',count('Follow-up')],['Messages sent',jobs.filter(j=>j.messageStatus==='Sent by user'||j.messageStatus==='Sent by bot').length]].map(([n,v])=>`<div class="stat"><strong>${v}</strong><span>${n}</span></div>`).join('');
+ }
+ form.addEventListener('submit',e=>{e.preventDefault();const data=new FormData(form);const job=Object.fromEntries(fields.map(k=>[k,String(data.get(k)||'').trim()]));job.id=crypto.randomUUID();jobs.unshift(job);saveJobs();form.reset();document.querySelector('#form-feedback').textContent='Job added.';render();});
+ rows.addEventListener('click',e=>{const id=e.target.dataset.delete;if(!id)return;jobs=jobs.filter(j=>j.id!==id);saveJobs();render()});
+ ['#title-filter','#status-filter','#search-filter'].forEach(s=>document.querySelector(s).addEventListener('input',render));
+ document.querySelector('#export-button').addEventListener('click',()=>{const columns=['Date searched','Job title','Company','Location','Job URL','Posted date','Easy Apply','Decision','Application status','Applied date','Missed reason','Recruiter name','Recruiter public detail source','Message status','Message date','Message text or draft path','Notes'];const csv=[columns,...jobs.map(j=>[j.dateFound,j.title,j.company,j.location,j.url,'Past week','Yes',j.status,j.status,j.appliedOn,j.missedReason,j.recruiter,j.contactSource,j.messageStatus,'','',j.notes])].map(row=>row.map(v=>`"${String(v||'').replace(/"/g,'""')}"`).join(',')).join('\r\n');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='application-report.csv';a.click();URL.revokeObjectURL(a.href)});
+-initializeTitles();render();
++function parseCsv(t){const out=[];let row=[],f='',q=false;for(let i=0;i<t.length;i++){const c=t[i];if(q){if(c==='"'&&t[i+1]==='"'){f+='"';i++}else if(c==='"')q=false;else f+=c}else if(c==='"')q=true;else if(c===','){row.push(f);f=''}else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;row.push(f);f='';if(row.some(x=>x))out.push(row);row=[]}else f+=c}if(f||row.length){row.push(f);out.push(row)}return out}
++document.querySelector('#import-button').addEventListener('click',()=>document.querySelector('#import-file').click());
++document.querySelector('#import-file').addEventListener('change',async e=>{const file=e.target.files[0];if(!file)return;const [head,...data]=parseCsv(await file.text());const ix=n=>head.indexOf(n);let added=0;
++ data.forEach(r=>{const g=n=>(r[ix(n)]||'').trim();const url=g('Job URL');if(url&&jobs.some(j=>j.url===url&&j.status===(g('Application status')==='Applied'?'Applied':j.status)))return;
++  const st=g('Application status'),status=st==='Applied'?'Applied':(g('Decision')==='Missed'?'Missed':'To review');
++  jobs.unshift({id:crypto.randomUUID(),title:g('Job title'),company:g('Company'),location:g('Location'),url,dateFound:g('Date searched'),status,appliedOn:g('Applied date'),recruiter:g('Recruiter name'),contactSource:g('Recruiter public detail source'),messageStatus:g('Message status'),missedReason:g('Missed reason'),notes:g('Notes')});added++});
++ saveJobs();render();document.querySelector('#form-feedback').textContent=`Imported ${added} rows.`;e.target.value=''});
++initializeTitles();render();
+diff --git a/bot/ai.py b/bot/ai.py
+new file mode 100644
+index 0000000..e9b2286
+--- /dev/null
++++ b/bot/ai.py
+@@ -0,0 +1,95 @@
++"""AI helpers: resume -> profile, and answers for unknown application questions."""
++import json, os, re
++from pathlib import Path
++import yaml
++
++MODEL = "claude-sonnet-4-6"
++CACHE = Path("answers_cache.json")
++
++
++def have_key():
++    return bool(os.getenv("ANTHROPIC_API_KEY"))
++
++
++def _ask(system, prompt, max_tokens=900):
++    import anthropic
++    r = anthropic.Anthropic().messages.create(
++        model=MODEL, max_tokens=max_tokens, system=system,
++        messages=[{"role": "user", "content": prompt}])
++    return "".join(b.text for b in r.content if b.type == "text").strip()
++
++
++def read_resume(path):
++    p = Path(path)
++    if not p.exists():
++        raise FileNotFoundError(f"Resume not found: {p}")
++    ext = p.suffix.lower()
++    if ext == ".pdf":
++        from pypdf import PdfReader
++        return "\n".join((pg.extract_text() or "") for pg in PdfReader(str(p)).pages)
++    if ext == ".docx":
++        import docx
++        return "\n".join(par.text for par in docx.Document(str(p)).paragraphs)
++    return p.read_text(errors="ignore")
++
++
++def extract_profile(resume_path):
++    """One-off: parse the resume into structured fields and save profile.json."""
++    text = read_resume(resume_path)
++    system = "You extract structured data from resumes. Reply with a single JSON object only."
++    prompt = f"""Extract these keys from the resume (use null when absent, never invent):
++full_name, first_name, last_name, email, phone, city, state, country, zip, linkedin_url,
++github_url, website_url, current_title, current_company, total_years_experience (number),
++skills_years (object: skill -> estimated years), education (string), summary (2 sentences).
++
++RESUME:
++{text[:12000]}"""
++    raw = _ask(system, prompt)
++    m = re.search(r"\{.*\}", raw, re.S)
++    data = json.loads(m.group(0))
++    Path("profile.json").write_text(json.dumps(data, indent=2))
++    return data
++
++
++def load_profile(cfg):
++    prof = {}
++    if Path("profile.json").exists():
++        prof.update(json.loads(Path("profile.json").read_text()))
++    ov = Path(cfg["files"]["profile_overrides"])
++    if ov.exists():
++        prof.update({k: v for k, v in (yaml.safe_load(ov.read_text()) or {}).items() if v not in (None, "")})
++    if prof.get("first_name") and not prof.get("full_name"):
++        prof["full_name"] = f"{prof['first_name']} {prof.get('last_name', '')}".strip()
++    return prof
++
++
++def _cache():
++    return json.loads(CACHE.read_text()) if CACHE.exists() else {}
++
++
++def answer(profile, question, options, job):
++    """Answer one form question. Returns a string, or None if unknown / no API key.
++    Answers are cached in answers_cache.json so you can review and correct them."""
++    key = question.lower().strip() + "|" + "|".join(options or [])
++    cache = _cache()
++    if key in cache:
++        return cache[key]
++    if not have_key():
++        return None
++    system = ("You fill in job application forms for the candidate described in PROFILE. "
++              "Use only facts from the profile; sensible inferences are fine (e.g. years with a related tool) "
++              "but never invent credentials, employers or numbers. Output ONLY the answer text. "
++              "If OPTIONS are given, output exactly one option verbatim. For numeric questions output digits only. "
++              "For open text keep it under 60 words. If it cannot be answered from the profile, output UNKNOWN.")
++    prompt = (f"PROFILE:\n{json.dumps(profile)}\n\nJOB: {job.get('title')} at {job.get('company')}\n"
++              f"QUESTION: {question}\nOPTIONS: {options or 'none (free text)'}")
++    try:
++        out = _ask(system, prompt, 300).strip().strip('"')
++    except Exception as e:  # network / API issue: fall back to skipping
++        print(f"   [ai] error: {e}")
++        return None
++    if not out or out.upper().startswith("UNKNOWN"):
++        return None
++    cache[key] = out
++    CACHE.write_text(json.dumps(cache, indent=2))
++    return out
+diff --git a/bot/apply.py b/bot/apply.py
+new file mode 100644
+index 0000000..fa5f216
+--- /dev/null
++++ b/bot/apply.py
+@@ -0,0 +1,245 @@
++"""Easy Apply engine: fills each step of the modal from profile/rules/AI, then submits."""
++import asyncio, random, re
++import ai
++
++
++async def pause(cfg, kind="delay_between_actions"):
++    lo, hi = cfg["limits"][kind]
++    await asyncio.sleep(random.uniform(lo, hi))
++
++
++def clean(s):
++    return re.sub(r"\s+", " ", (s or "")).strip()
++
++
++def _val(v):
++    return None if v in (None, "") else str(v)
++
++
++def yn(v):
++    return "Yes" if v in (True, "yes", "Yes", "true", "True", 1) else "No"
++
++
++def rule_answer(label, p):
++    """Deterministic answers from the profile. Returns None when no rule applies."""
++    l = label.lower()
++    has = lambda *w: any(x in l for x in w)
++    g = p.get
++    if has("first name"): return _val(g("first_name"))
++    if has("last name", "surname", "family name"): return _val(g("last_name"))
++    if has("full name") or l.strip() in ("name", "name*"): return _val(g("full_name"))
++    if has("email"): return _val(g("email"))
++    if has("country code"): return _val(g("phone_country_code"))
++    if has("phone", "mobile"): return _val(g("phone"))
++    if has("linkedin"): return _val(g("linkedin_url"))
++    if has("github"): return _val(g("github_url"))
++    if has("website", "portfolio", "personal site"): return _val(g("website_url"))
++    if has("zip", "postal"): return _val(g("zip"))
++    if has("city"): return _val(g("city"))
++    if has("salary", "ctc", "compensation"):
++        return _val(g("expected_salary")) if has("expect", "desired") else _val(g("current_salary") or g("expected_salary"))
++    if has("notice"): return _val(g("notice_period_days"))
++    if has("year") and has("experience"):
++        for skill, y in (g("skills_years") or {}).items():
++            if skill.lower() in l:
++                return _val(y)
++        return _val(g("total_years_experience"))
++    if has("sponsor"): return yn(g("requires_sponsorship", False))
++    if has("authorized", "authorised", "legally", "eligible to work", "right to work"): return yn(g("work_authorized", True))
++    if has("relocate"): return yn(g("willing_to_relocate", False))
++    if has("remote"): return "Yes"
++    if has("current title", "job title", "headline"): return _val(g("current_title"))
++    if has("current company", "current employer"): return _val(g("current_company"))
++    return None
++
++
++def pick_index(options, ans):
++    if ans is None or not options:
++        return None
++    a = ans.lower().strip()
++    norm = [o.lower().strip() for o in options]
++    if a in norm:
++        return norm.index(a)
++    for i, o in enumerate(norm):
++        if o and (a in o or o in a):
++            return i
++    return None
++
++
++def numeric(s):
++    m = re.search(r"\d+(?:\.\d+)?", str(s))
++    return m.group(0) if m else None
++
++
++def decide(label, options, profile, job, use_ai=True):
++    ans = rule_answer(label, profile)
++    if options:
++        if pick_index(options, ans) is None:
++            ans = ai.answer(profile, label, options, job) if use_ai else None
++    elif ans is None and use_ai:
++        ans = ai.answer(profile, label, None, job)
++    return ans
++
++
++async def label_of(el):
++    return clean(await el.evaluate("""el=>{let t='';const id=el.id;
++        if(id){const l=document.querySelector('label[for="'+CSS.escape(id)+'"]'); if(l) t=l.innerText;}
++        if(!t) t=el.getAttribute('aria-label')||'';
++        if(!t){const c=el.closest('[data-test-form-element],.fb-dash-form-element,.jobs-easy-apply-form-element'); if(c) t=c.innerText;}
++        return t;}"""))
++
++
++async def fill_modal(page, modal, profile, job, resume_path, use_ai=True):
++    """Fill everything visible in the current step. Returns labels we could not answer."""
++    missing = []
++
++    # resume upload (only when no resume is already selected)
++    files = modal.locator("input[type=file]")
++    if await files.count() and await modal.locator("[class*='document-upload'][class*='selected']").count() == 0:
++        try:
++            await files.first.set_input_files(resume_path)
++        except Exception:
++            pass
++
++    # radio groups
++    for fs in await modal.locator("fieldset").all():
++        radios = fs.locator("input[type=radio]")
++        n = await radios.count()
++        if n == 0 or await fs.locator("input[type=radio]:checked").count():
++            continue
++        label = clean(await fs.locator("legend").first.inner_text()) if await fs.locator("legend").count() else clean(await fs.inner_text())
++        opts, ids = [], []
++        for i in range(n):
++            rid = await radios.nth(i).get_attribute("id")
++            lab = modal.locator(f"label[for='{rid}']")
++            opts.append(clean(await lab.first.inner_text()) if await lab.count() else "")
++            ids.append(rid)
++        idx = pick_index(opts, decide(label, opts, profile, job, use_ai))
++        if idx is None:
++            missing.append(label)
++        else:
++            await modal.locator(f"label[for='{ids[idx]}']").first.click()
++
++    # dropdowns
++    for sel in await modal.locator("select").all():
++        cur = (await sel.input_value() or "").strip().lower()
++        if cur and not cur.startswith("select"):
++            continue
++        label = await label_of(sel)
++        opts = [clean(o) for o in await sel.locator("option").all_inner_texts()]
++        opts = [o for o in opts if o and not o.lower().startswith("select")]
++        idx = pick_index(opts, decide(label, opts, profile, job, use_ai))
++        if idx is None:
++            missing.append(label)
++        else:
++            await sel.select_option(label=opts[idx])
++
++    # text, number, textarea
++    sel_txt = ("input:not([type=radio]):not([type=checkbox]):not([type=file]):not([type=hidden])"
++               ":not([type=submit]):not([type=button]):not([type=date]), textarea")
++    for el in await modal.locator(sel_txt).all():
++        if not await el.is_visible() or (await el.input_value()).strip():
++            continue
++        label = await label_of(el)
++        ans = decide(label, None, profile, job, use_ai)
++        if ans is None:
++            missing.append(label)
++            continue
++        if (await el.get_attribute("type")) == "number" or re.search(r"how many|years", label.lower()):
++            ans = numeric(ans) or ans
++        await el.fill(str(ans))
++        if await el.get_attribute("aria-autocomplete") or (await el.get_attribute("role")) == "combobox":
++            await page.wait_for_timeout(1200)
++            await page.keyboard.press("ArrowDown")
++            await page.keyboard.press("Enter")
++
++    # consent checkboxes only (never "follow company")
++    for cb in await modal.locator("input[type=checkbox]").all():
++        label = (await label_of(cb)).lower()
++        if re.search(r"agree|terms|acknowledge|certify|confirm", label) and not await cb.is_checked():
++            await cb.check(force=True)
++    return missing
++
++
++async def step_errors(modal):
++    errs = modal.locator(".artdeco-inline-feedback--error, [data-test-form-element-error-messages]")
++    out = []
++    for e in await errs.all():
++        t = clean(await e.inner_text())
++        if t:
++            out.append(t)
++    return out
++
++
++async def discard(page):
++    try:
++        await page.locator("button[aria-label='Dismiss']").first.click(timeout=3000)
++        await page.wait_for_timeout(600)
++        await page.locator("button:has-text('Discard')").first.click(timeout=3000)
++    except Exception:
++        await page.keyboard.press("Escape")
++
++
++async def easy_apply(page, job, profile, cfg, resume_path, dry_run=False):
++    """Returns (status, reason). status: applied | dry_run | skipped | failed | already_applied | external."""
++    body = (await page.locator("main").first.inner_text()).lower() if await page.locator("main").count() else ""
++    btn = page.locator("button.jobs-apply-button, button:has-text('Easy Apply')").first
++    if not await btn.count():
++        if "applied" in body and "application submitted" in body or await page.locator("text=/Applied\\s+\\d/").count():
++            return "already_applied", "LinkedIn shows this job as applied"
++        return "external", "No Easy Apply button (external application)"
++    if "easy apply" not in clean(await btn.inner_text()).lower():
++        return "external", "Apply button leads to company site"
++
++    await btn.click()
++    await pause(cfg)
++    modal = page.locator("div.jobs-easy-apply-modal, div[role='dialog']").first
++    try:
++        await modal.wait_for(timeout=8000)
++    except Exception:
++        return "failed", "Easy Apply dialog did not open"
++
++    for _ in range(cfg["limits"]["max_form_steps"]):
++        missing = await fill_modal(page, modal, profile, job, resume_path)
++        await pause(cfg)
++
++        submit = modal.locator("button[aria-label*='Submit application'], button:has-text('Submit application')").first
++        review = modal.locator("button[aria-label*='Review your application'], button:has-text('Review')").first
++        nxt = modal.locator("button[aria-label*='Continue to next step'], button:has-text('Next')").first
++
++        if await submit.count():
++            # untick "follow company" if present
++            fc = modal.locator("label[for*='follow-company-checkbox']")
++            if await fc.count() and await modal.locator("input[id*='follow-company-checkbox']:checked").count():
++                await fc.first.click()
++            if dry_run:
++                await discard(page)
++                return "dry_run", "Reached submit step; not submitted (dry run)"
++            await submit.click()
++            try:
++                await page.wait_for_selector("text=/application (was )?sent|Application submitted/i", timeout=10000)
++            except Exception:
++                return "failed", "Submit clicked but no confirmation seen"
++            try:
++                await page.locator("button[aria-label='Dismiss']").first.click(timeout=3000)
++            except Exception:
++                pass
++            return "applied", ""
++
++        go = review if await review.count() else nxt
++        if not await go.count():
++            await discard(page)
++            return "failed", "No Next/Review/Submit button found"
++        await go.click()
++        await pause(cfg)
++
++        errs = await step_errors(modal)
++        if errs:  # one retry with AI-forced answers, then give up cleanly
++            await fill_modal(page, modal, profile, job, resume_path, use_ai=True)
++            await pause(cfg)
++            if await step_errors(modal):
++                reason = "Unanswerable required field: " + "; ".join(missing or errs)[:200]
++                await discard(page)
++                return "skipped", reason
++    await discard(page)
++    return "failed", "Too many form steps"
+diff --git a/bot/linkedin.py b/bot/linkedin.py
+new file mode 100644
+index 0000000..9ea209c
+--- /dev/null
++++ b/bot/linkedin.py
+@@ -0,0 +1,86 @@
++"""LinkedIn browser helpers: one-time login (persistent session), job search, job page."""
++import re, urllib.parse
++
++DATE_MAP = {"past_24h": "r86400", "past_week": "r604800", "past_month": "r2592000"}
++
++
++async def is_logged_in(page):
++    u = page.url
++    if any(x in u for x in ("/login", "authwall", "checkpoint", "/uas/", "signup")):
++        return False
++    return await page.locator("#global-nav, nav.global-nav, header.global-nav").count() > 0
++
++
++async def wait_for_human(page, what, timeout_s=300):
++    print(f"\n>>> {what} -- complete it in the browser window (waiting up to {timeout_s//60} min)...")
++    for _ in range(timeout_s // 2):
++        await page.wait_for_timeout(2000)
++        if await is_logged_in(page):
++            return True
++    return False
++
++
++async def ensure_login(page):
++    """Login happens once by hand; the session is stored in .session/ and reused."""
++    await page.goto("https://www.linkedin.com/feed/", wait_until="domcontentloaded")
++    await page.wait_for_timeout(2500)
++    if await is_logged_in(page):
++        print("Logged in (saved session).")
++        return
++    if not await wait_for_human(page, "Log in to LinkedIn (one-time)"):
++        raise SystemExit("Login not completed in time.")
++    print("Login saved for future runs.")
++
++
++async def check_checkpoint(page):
++    """If LinkedIn shows a security check, pause for the human. We never try to bypass it."""
++    if any(x in page.url for x in ("checkpoint", "challenge", "authwall")):
++        return await wait_for_human(page, "LinkedIn security check detected")
++    return True
++
++
++def build_url(cfg, kw, start):
++    s = cfg["search"]
++    q = {"keywords": kw, "sortBy": "DD", "start": start}
++    if s.get("location"):
++        q["location"] = s["location"]
++    if s.get("easy_apply_only", True):
++        q["f_AL"] = "true"
++    if s.get("date_posted") in DATE_MAP:
++        q["f_TPR"] = DATE_MAP[s["date_posted"]]
++    return "https://www.linkedin.com/jobs/search/?" + urllib.parse.urlencode(q)
++
++
++async def search_cards(page, cfg, kw, page_idx):
++    await page.goto(build_url(cfg, kw, page_idx * 25), wait_until="domcontentloaded")
++    await check_checkpoint(page)
++    try:
++        await page.wait_for_selector("[data-occludable-job-id]", timeout=15000)
++    except Exception:
++        return []
++    for _ in range(6):  # trigger lazy loading of the 25 cards
++        await page.evaluate("""()=>{const e=document.querySelectorAll('[data-occludable-job-id]');
++                               if(e.length) e[e.length-1].scrollIntoView();}""")
++        await page.wait_for_timeout(700)
++    return await page.evaluate("""()=>[...document.querySelectorAll('[data-occludable-job-id]')].map(e=>{
++        const t=(e.innerText||'').split('\\n').map(s=>s.trim()).filter(Boolean);
++        return {id:e.getAttribute('data-occludable-job-id'), title:t[0]||'', applied:/\\bApplied\\b/.test(e.innerText||'')}})""")
++
++
++def title_ok(title, cfg):
++    t = title.lower()
++    s = cfg["search"]
++    return any(w in t for w in s["title_include_any"]) and not any(w in t for w in s["title_exclude"])
++
++
++async def open_job(page, job):
++    job["url"] = f"https://www.linkedin.com/jobs/view/{job['id']}/"
++    await page.goto(job["url"], wait_until="domcontentloaded")
++    await check_checkpoint(page)
++    await page.wait_for_timeout(2500)
++    t = re.sub(r"^\(\d+\)\s*", "", await page.title())
++    parts = [x.strip() for x in t.split("|")]
++    if parts and parts[0]:
++        job["title"] = parts[0]
++    if len(parts) >= 3:
++        job["company"] = parts[1]
+diff --git a/bot/main.py b/bot/main.py
+new file mode 100644
+index 0000000..16e937a
+--- /dev/null
++++ b/bot/main.py
+@@ -0,0 +1,114 @@
++"""LinkedIn Easy Apply bot.
++  python bot/main.py setup            # AI reads resume -> profile.json (review it!)
++  python bot/main.py run [--dry-run]  # login once, search, apply, message recruiters, report
++  python bot/main.py report [--all]   # rebuild report for the latest run (or everything)
++"""
++import argparse, asyncio, datetime as dt, random, yaml
++from playwright.async_api import async_playwright
++import ai, linkedin as li
++from apply import easy_apply, pause
++from messenger import message_recruiter
++from tracker import Tracker, write_report, print_summary, export_repo_csv
++
++
++def load_cfg():
++    """Run from the repo root. Titles come from config/job_titles.txt (shared with the tracker)."""
++    cfg = yaml.safe_load(open("config/bot_settings.yaml"))
++    cfg["search"]["keywords"] = [l.strip() for l in open("config/job_titles.txt", encoding="utf-8") if l.strip()]
++    cfg["message"]["template"] = open(cfg["message"]["template_path"], encoding="utf-8").read()
++    return cfg
++
++
++def make_report(db, run_id):
++    rows = db.rows(None if run_id == "all" else run_id)
++    s, base = write_report(rows, run_id)
++    print_summary(s, base)
++    if run_id != "all":
++        export_repo_csv(rows)
++        print(" Appended to reports/application_report.csv and board.csv (import into index.html)\n")
++
++
++async def run(cfg, dry_run, max_apps):
++    profile = ai.load_profile(cfg)
++    if not profile.get("email") and not profile.get("first_name"):
++        raise SystemExit("No profile found. Run `python bot/main.py setup` or fill profile.yaml first.")
++    db, run_id = Tracker(), dt.datetime.now().strftime("%Y%m%d_%H%M%S")
++    lim, applied = cfg["limits"], 0
++    max_apps = max_apps or lim["max_applications_per_run"]
++    resume = cfg["files"]["resume_path"]
++
++    async with async_playwright() as pw:
++        ctx = await pw.chromium.launch_persistent_context(
++            ".session", headless=False, viewport=None, args=["--start-maximized"])
++        page = ctx.pages[0] if ctx.pages else await ctx.new_page()
++        await li.ensure_login(page)
++        try:
++            for kw in cfg["search"]["keywords"]:
++                for pg in range(cfg["search"]["max_pages_per_keyword"]):
++                    print(f"\n[{kw}] page {pg + 1}")
++                    cards = await li.search_cards(page, cfg, kw, pg)
++                    if not cards:
++                        break
++                    for c in cards:
++                        if applied >= max_apps or (not dry_run and db.applied_today() >= lim["max_applications_per_day"]):
++                            print("Limit reached, stopping.")
++                            return
++                        job = {"id": c["id"], "title": c["title"], "company": "", "keyword": kw,
++                               "url": f"https://www.linkedin.com/jobs/view/{c['id']}/"}
++                        if db.seen_in_run(run_id, job["id"]) or db.already_done(job["id"]):
++                            continue
++                        if c["applied"]:
++                            db.log(run_id, job, "already_applied", "Marked Applied in search results")
++                            continue
++                        if not li.title_ok(c["title"], cfg):
++                            db.log(run_id, job, "skipped", "Title did not match filters")
++                            continue
++
++                        await li.open_job(page, job)
++                        print(f" - {job['title']} @ {job['company']}")
++                        try:
++                            status, reason = await easy_apply(page, job, profile, cfg, resume, dry_run)
++                        except Exception as e:
++                            status, reason = "failed", f"{type(e).__name__}: {str(e)[:150]}"
++                            await page.keyboard.press("Escape")
++                        rid = db.log(run_id, job, status, reason)
++                        print(f"   -> {status} {reason}")
++
++                        if status in ("applied", "dry_run"):
++                            applied += status == "applied"
++                            if cfg["message"]["enabled"]:
++                                try:
++                                    rec, ms, txt = await message_recruiter(page, job, profile, cfg, dry_run)
++                                except Exception as e:
++                                    rec, ms, txt = "", "failed", f"{type(e).__name__}: {str(e)[:100]}"
++                                db.update_message(rid, rec, ms, txt)
++                                print(f"   message: {ms} {('to ' + rec) if rec else ''}")
++                        await pause(cfg, "delay_between_jobs")
++        finally:
++            await ctx.close()
++            make_report(db, run_id)
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("cmd", choices=["setup", "run", "report"])
++    ap.add_argument("--dry-run", action="store_true", help="fill forms but do not submit or send messages")
++    ap.add_argument("--max", type=int, default=0)
++    ap.add_argument("--all", action="store_true")
++    a = ap.parse_args()
++    cfg = load_cfg()
++    if a.cmd == "setup":
++        if not ai.have_key():
++            raise SystemExit("Set ANTHROPIC_API_KEY first (or just fill profile.yaml manually).")
++        import json
++        print(json.dumps(ai.extract_profile(cfg["files"]["resume_path"]), indent=2))
++        print("\nSaved profile.json. Put corrections in profile.yaml (it overrides these values).")
++    elif a.cmd == "run":
++        asyncio.run(run(cfg, a.dry_run, a.max))
++    else:
++        db = Tracker()
++        make_report(db, "all" if a.all else db.latest_run())
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/bot/messenger.py b/bot/messenger.py
+new file mode 100644
+index 0000000..0828799
+--- /dev/null
++++ b/bot/messenger.py
+@@ -0,0 +1,67 @@
++"""After applying: 'Meet the hiring team' -> message the recruiter with job details."""
++import re
++from apply import pause, clean
++
++
++def build_message(cfg, job, profile, recruiter):
++    first = (recruiter or "there").split()[0] if recruiter else "there"
++    return cfg["message"]["template"].format(
++        recruiter_first=first, title=job.get("title", ""), company=job.get("company", ""),
++        link=job.get("url", ""), years=int(float(profile.get("total_years_experience") or 0)) or "several",
++        my_name=profile.get("full_name", "")).strip()
++
++
++async def message_recruiter(page, job, profile, cfg, dry_run=False):
++    """Returns (recruiter_name, msg_status, msg_text). msg_status: sent | draft | no_hiring_team | blocked_premium | failed."""
++    head = page.get_by_text("Meet the hiring team", exact=False).first
++    if not await page.get_by_text("Meet the hiring team", exact=False).count():
++        return "", "no_hiring_team", ""
++    await head.scroll_into_view_if_needed()
++    section = head.locator("xpath=ancestor::section[1]")
++    if not await section.count():
++        section = head.locator("xpath=ancestor::div[3]")
++
++    recruiter = ""
++    link = section.locator("a[href*='/in/']").first
++    if await link.count():
++        recruiter = clean((await link.inner_text()).split("\n")[0])
++        recruiter = re.sub(r"\s*(•|·).*$", "", recruiter)
++
++    text = build_message(cfg, job, profile, recruiter)
++    btn = section.locator("button:has-text('Message'), a:has-text('Message')").first
++    if not await btn.count():
++        return recruiter, "blocked_premium", text  # only Connect / InMail offered
++
++    await btn.click()
++    await pause(cfg)
++    box = page.locator(".msg-form__contenteditable, div[role='textbox'][contenteditable='true']").first
++    try:
++        await box.wait_for(timeout=7000)
++    except Exception:
++        why = "blocked_premium" if await page.locator("text=/premium|inmail/i").count() else "failed"
++        return recruiter, why, text
++
++    await box.click()
++    await box.fill(text)
++    await pause(cfg)
++    if dry_run:
++        await _close(page)
++        return recruiter, "draft", text
++
++    send = page.locator("button.msg-form__send-button, button[type=submit]:has-text('Send')").first
++    try:
++        await send.click(timeout=5000)
++        await pause(cfg)
++        status = "sent"
++    except Exception:
++        status = "failed"
++    await _close(page)
++    return recruiter, status, text
++
++
++async def _close(page):
++    try:
++        await page.locator("button[class*='msg-overlay-bubble-header__control--close'], "
++                           "button:has-text('Close your conversation')").first.click(timeout=2500)
++    except Exception:
++        pass
+diff --git a/bot/profile.example.yaml b/bot/profile.example.yaml
+new file mode 100644
+index 0000000..9e5f122
+--- /dev/null
++++ b/bot/profile.example.yaml
+@@ -0,0 +1,15 @@
++# Copy to profile.yaml. Anything set here overrides what AI extracts from the resume.
++first_name: Sam
++last_name: Khan
++email: you@example.com
++phone: "9999999999"
++phone_country_code: "India (+91)"
++city: Lucknow
++total_years_experience: 8
++skills_years: {selenium: 6, jira: 8, api testing: 6, automation: 6, agile: 7}
++notice_period_days: 30
++current_salary: ""
++expected_salary: ""
++requires_sponsorship: false
++work_authorized: true
++willing_to_relocate: false
+diff --git a/bot/requirements.txt b/bot/requirements.txt
+new file mode 100644
+index 0000000..69fc3e9
+--- /dev/null
++++ b/bot/requirements.txt
+@@ -0,0 +1,5 @@
++playwright>=1.47
++pyyaml>=6.0
++anthropic>=0.40
++pypdf>=4.0
++python-docx>=1.1
+diff --git a/bot/tracker.py b/bot/tracker.py
+new file mode 100644
+index 0000000..680c3d4
+--- /dev/null
++++ b/bot/tracker.py
+@@ -0,0 +1,132 @@
++"""Tracker (SQLite) + report generation. This is the integration point for your existing
++repo: replace the storage methods here if you want to keep using your current tracker."""
++import csv, html, sqlite3, datetime as dt
++from pathlib import Path
++
++SCHEMA = """create table if not exists attempts(
++  id integer primary key autoincrement, run_id text, ts text, job_id text, title text,
++  company text, url text, keyword text, status text, reason text,
++  recruiter text, msg_status text, msg_text text)"""
++
++
++class Tracker:
++    def __init__(self, path="data/tracker.db"):
++        Path(path).parent.mkdir(parents=True, exist_ok=True)
++        self.db = sqlite3.connect(path)
++        self.db.row_factory = sqlite3.Row
++        self.db.execute(SCHEMA)
++        self.db.commit()
++
++    def log(self, run_id, job, status, reason=""):
++        cur = self.db.execute(
++            "insert into attempts(run_id,ts,job_id,title,company,url,keyword,status,reason,msg_status)"
++            " values(?,?,?,?,?,?,?,?,?,?)",
++            (run_id, dt.datetime.now().isoformat(timespec="seconds"), job["id"], job.get("title", ""),
++             job.get("company", ""), job.get("url", ""), job.get("keyword", ""), status, reason, "not_attempted"))
++        self.db.commit()
++        return cur.lastrowid
++
++    def update_message(self, rowid, recruiter, msg_status, msg_text):
++        self.db.execute("update attempts set recruiter=?, msg_status=?, msg_text=? where id=?",
++                        (recruiter, msg_status, msg_text, rowid))
++        self.db.commit()
++
++    def already_done(self, job_id):
++        return self.db.execute("select 1 from attempts where job_id=? and status in ('applied','already_applied')",
++                               (job_id,)).fetchone() is not None
++
++    def seen_in_run(self, run_id, job_id):
++        return self.db.execute("select 1 from attempts where run_id=? and job_id=?", (run_id, job_id)).fetchone() is not None
++
++    def applied_today(self):
++        return self.db.execute("select count(*) from attempts where status='applied' and date(ts)=date('now','localtime')").fetchone()[0]
++
++    def rows(self, run_id=None):
++        q, a = ("select * from attempts where run_id=? order by id", (run_id,)) if run_id else ("select * from attempts order by id", ())
++        return [dict(r) for r in self.db.execute(q, a)]
++
++    def latest_run(self):
++        r = self.db.execute("select run_id from attempts order by id desc limit 1").fetchone()
++        return r[0] if r else None
++
++
++def summarize(rows):
++    c = lambda f: sum(1 for r in rows if f(r))
++    return {
++        "Jobs reviewed": len(rows),
++        "Applied": c(lambda r: r["status"] == "applied"),
++        "Dry run (not submitted)": c(lambda r: r["status"] == "dry_run"),
++        "Skipped / missed": c(lambda r: r["status"] in ("skipped", "external")),
++        "Failed": c(lambda r: r["status"] == "failed"),
++        "Already applied": c(lambda r: r["status"] == "already_applied"),
++        "Recruiter messages sent": c(lambda r: r["msg_status"] == "sent"),
++        "Applied but no message": c(lambda r: r["status"] == "applied" and r["msg_status"] != "sent"),
++    }
++
++
++def write_report(rows, run_id, out_dir="reports"):
++    Path(out_dir).mkdir(exist_ok=True)
++    base = Path(out_dir) / f"report_{run_id}"
++    cols = ["ts", "title", "company", "keyword", "status", "reason", "recruiter", "msg_status", "url"]
++    with open(f"{base}.csv", "w", newline="", encoding="utf-8") as f:
++        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
++        w.writeheader()
++        w.writerows(rows)
++
++    s = summarize(rows)
++    e = html.escape
++    cards = "".join(f"<div class='c'><b>{v}</b><span>{e(k)}</span></div>" for k, v in s.items())
++    body = ""
++    for r in rows:
++        link = f"<a href='{e(r['url'])}' target='_blank'>{e(r['title'] or r['job_id'])}</a>"
++        body += (f"<tr><td>{link}</td><td>{e(r['company'] or '')}</td><td>{e(r['keyword'] or '')}</td>"
++                 f"<td><span class='s {e(r['status'])}'>{e(r['status'])}</span></td><td>{e(r['reason'] or '')}</td>"
++                 f"<td>{e(r['recruiter'] or '')}</td><td><span class='s m_{e(r['msg_status'] or '')}'>{e(r['msg_status'] or '')}</span></td>"
++                 f"<td>{e(r['ts'][11:])}</td></tr>")
++    page = f"""<!doctype html><meta charset=utf-8><title>Easy Apply report {e(run_id)}</title>
++<style>body{{font:14px system-ui;margin:24px;color:#1a1a1a}}h1{{font-size:20px}}
++.g{{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}}.c{{border:1px solid #ddd;border-radius:8px;padding:10px 14px;min-width:120px}}
++.c b{{display:block;font-size:22px}}.c span{{color:#666;font-size:12px}}
++table{{border-collapse:collapse;width:100%}}td,th{{border-bottom:1px solid #eee;padding:7px 8px;text-align:left;vertical-align:top}}
++th{{background:#fafafa}}.s{{padding:2px 8px;border-radius:10px;background:#eee;font-size:12px}}
++.applied,.m_sent{{background:#d7f5dd}}.failed,.m_failed{{background:#fbd9d9}}.skipped,.external,.m_no_hiring_team,.m_blocked_premium{{background:#fff0c2}}
++.dry_run,.m_draft{{background:#dbe8ff}}</style>
++<h1>LinkedIn Easy Apply report &mdash; run {e(run_id)}</h1><div class=g>{cards}</div>
++<table><tr><th>Job</th><th>Company</th><th>Keyword</th><th>Status</th><th>Reason</th><th>Recruiter</th><th>Message</th><th>Time</th></tr>{body}</table>"""
++    Path(f"{base}.html").write_text(page, encoding="utf-8")
++    return s, str(base)
++
++
++def print_summary(s, base):
++    print("\n" + "=" * 46 + "\n RUN REPORT\n" + "=" * 46)
++    for k, v in s.items():
++        print(f" {k:<28}{v:>6}")
++    print(f"\n HTML: {base}.html\n CSV : {base}.csv\n")
++
++
++_APP = {"applied": "Applied", "dry_run": "Dry run", "failed": "Failed", "external": "Missed",
++        "skipped": "Missed", "already_applied": "Already applied"}
++_MSG = {"sent": "Sent by bot", "draft": "Drafted", "no_hiring_team": "Not available",
++        "blocked_premium": "Not available", "failed": "Failed", "not_attempted": "Skipped"}
++
++
++def export_repo_csv(rows, report="reports/application_report.csv", board="board.csv"):
++    """Append this run to the repo's existing report and board files (same columns the tracker uses)."""
++    new_report, new_board = [], []
++    for r in rows:
++        day = r["ts"][:10]
++        missed = r["status"] in ("skipped", "external", "failed")
++        src = "LinkedIn job page - Meet the hiring team" if r["recruiter"] else ""
++        new_report.append([day, r["title"], r["company"], "", r["url"], "Past week", "Yes",
++                           "Missed" if missed else _APP.get(r["status"], r["status"]),
++                           _APP.get(r["status"], r["status"]), day if r["status"] == "applied" else "",
++                           r["reason"] if missed else "", r["recruiter"], src,
++                           _MSG.get(r["msg_status"], r["msg_status"]), day if r["msg_status"] == "sent" else "",
++                           (r["msg_text"] or "").replace("\n", " / "), r["keyword"]])
++        new_board.append([r["title"], r["company"], "", "Yes", r["url"], day,
++                          "Applied" if r["status"] == "applied" else ("Missed" if missed else "To review"),
++                          day if r["status"] == "applied" else "", r["recruiter"], src,
++                          _MSG.get(r["msg_status"], r["msg_status"]), "", r["reason"]])
++    for path, data in ((report, new_report), (board, new_board)):
++        with open(path, "a", newline="", encoding="utf-8") as f:
++            csv.writer(f, lineterminator="\r\n").writerows(data)
+diff --git a/config/bot_settings.yaml b/config/bot_settings.yaml
+new file mode 100644
+index 0000000..2122555
+--- /dev/null
++++ b/config/bot_settings.yaml
+@@ -0,0 +1,24 @@
++# Bot settings. Target titles are read from config/job_titles.txt (shared with the tracker).
++# Search filters match config/search_settings.txt: Past week + Easy Apply.
++search:
++  location: ""                 # e.g. "India" or "Remote"; blank = LinkedIn default
++  date_posted: past_week       # past_24h | past_week | past_month
++  easy_apply_only: true
++  max_pages_per_keyword: 3     # 25 jobs per page
++  title_include_any: ["qa", "quality", "test", "functional"]
++  title_exclude: ["intern", "junior", "trainee", "fresher"]
++
++limits:                        # conservative on purpose, to protect your LinkedIn account
++  max_applications_per_run: 20
++  max_applications_per_day: 30
++  delay_between_actions: [1.2, 3.0]
++  delay_between_jobs: [8, 20]
++  max_form_steps: 12
++
++files:
++  resume_path: resume/resume.pdf
++  profile_overrides: profile.yaml      # your own answers; override AI-extracted values
++
++message:
++  enabled: true
++  template_path: templates/auto_message.txt
+diff --git a/config/search_settings.txt b/config/search_settings.txt
+index acc8d7d..89e0755 100644
+--- a/config/search_settings.txt
++++ b/config/search_settings.txt
+@@ -4,8 +4,6 @@ Date posted: Past week
+ Easy Apply: Required
+ Target titles: config/job_titles.txt
+ 
+-Process boundary
+-================
+-Use LinkedIn directly for login and search. A person reviews every result, completes each application, and sends any recruiter note. This project does not store credentials, automate LinkedIn sessions, submit applications, send messages, or disguise activity.
+-
+-For every search result, record one row in reports/application_report.csv. Mark jobs you chose not to apply to as Missed and give a short reason. Mark each recruiter message as Drafted, Sent by user, Not available, or Skipped, and include the public source where recruiter details appeared.
++Process
++=======
++Log in to LinkedIn once in the bot's browser window; the session is reused afterwards. The bot (bot/main.py) searches each target title, applies to Easy Apply jobs, messages the recruiter under "Meet the hiring team", and records one row per job in reports/application_report.csv. Jobs it does not apply to are marked Missed with a short reason. It does not store your password and does not bypass security checks. Run with --dry-run first.
+diff --git a/index.html b/index.html
+index 2c96dcd..b4da91b 100644
+--- a/index.html
++++ b/index.html
+@@ -11,9 +11,9 @@
+   <main class="shell">
+     <header>
+       <div><p class="eyebrow">LOCAL JOB SEARCH WORKSPACE</p><h1>Easy Apply tracker</h1><p class="muted">Track roles, application outcomes, and recruiter outreach in one place.</p></div>
+-      <button id="export-button" class="secondary">Export report CSV</button>
++      <div><button id="import-button" class="secondary">Import bot report CSV</button> <button id="export-button" class="secondary">Export report CSV</button><input id="import-file" type="file" accept=".csv" hidden></div>
+     </header>
+-    <section class="notice"><strong>Manual workflow:</strong> Search and apply on LinkedIn yourself. This app does not ask for or store LinkedIn credentials, submit applications, or send messages.</section>
++    <section class="notice"><strong>How it works:</strong> The optional bot in <code>bot/</code> applies and messages recruiters from your own logged-in browser; this app only tracks results. It never asks for or stores LinkedIn credentials. Import <code>reports/application_report.csv</code> to see bot runs here.</section>
+     <section class="panel filters">
+       <label>Target title<select id="title-filter"><option value="">All titles</option></select></label>
+       <label>Status<select id="status-filter"><option value="">All statuses</option><option>To review</option><option>Ready to apply</option><option>Applied</option><option>Follow-up</option><option>Closed</option><option>Missed</option></select></label>
+@@ -45,4 +45,4 @@
+     <footer>Data stays in this browser on this device. Export a CSV backup regularly. Avoid entering passwords or sensitive personal information.</footer>
+   </main>
+ </body>
+-</html>
++</html>
+diff --git a/templates/auto_message.txt b/templates/auto_message.txt
+new file mode 100644
+index 0000000..7ea93ec
+--- /dev/null
++++ b/templates/auto_message.txt
+@@ -0,0 +1,4 @@
++Hi {recruiter_first}, I have just applied for the {title} role at {company}: {link}
++I have {years}+ years of experience in QA and test leadership, and I think my background fits this role well.
++Thank you for your time. I would be happy to share more about my experience.
++Best, {my_name}
+-- 
+2.43.0
+
+
+From 4cd84944928356000ad071353b84a99013734ba8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 10:26:21 +0000
+Subject: [PATCH 2/3] Make bot free: no API key by default, optional local
+ Ollama, regex resume parsing
+
+---
+ README.md                | 10 +++++--
+ bot/ai.py                | 60 +++++++++++++++++++++++++++++-----------
+ bot/main.py              |  3 +-
+ bot/requirements.txt     |  1 -
+ config/bot_settings.yaml |  5 ++++
+ 5 files changed, 58 insertions(+), 21 deletions(-)
+
+diff --git a/README.md b/README.md
+index 8af198b..5f3c229 100644
+--- a/README.md
++++ b/README.md
+@@ -42,8 +42,8 @@ Runs in your own visible Chrome window via Playwright. Flow:
+ pip install -r bot/requirements.txt
+ playwright install chromium
+ copy bot\profile.example.yaml profile.yaml    # fill in your real answers
+-# put your resume at resume/resume.pdf, set ANTHROPIC_API_KEY for AI features
+-python bot/main.py setup                       # AI reads resume -> profile.json (review it)
++# put your resume at resume/resume.pdf
++python bot/main.py setup                       # reads resume -> profile.json (review it)
+ python bot/main.py run --dry-run --max 3       # start here: fills forms, submits and sends nothing
+ python bot/main.py run                         # real run
+ python bot/main.py report --all
+@@ -51,6 +51,12 @@ python bot/main.py report --all
+ 
+ Settings: `config/bot_settings.yaml` (limits, filters, delays). Defaults are conservative (20 applications per run, 30 per day, random delays).
+ 
++## Free by default (no API key, no cost)
++
++`ai.provider: none` (default in `config/bot_settings.yaml`): the bot uses `profile.yaml` plus built-in rules, and `setup` extracts email, phone, name, links and years of experience from your resume with regex. Questions it cannot answer are skipped and logged with a reason, so add those answers to `profile.yaml`.
++
++For smarter answers at no cost, install [Ollama](https://ollama.com), run `ollama pull llama3.2`, and set `provider: ollama`. It runs on your own computer, with no key or billing. Small models can be wrong on unusual questions, so review `answers_cache.json`.
++
+ ## Privacy and risks
+ 
+ - Never commit `.session/`, `profile.yaml`, `profile.json`, `resume/` or `answers_cache.json` (all git-ignored). Keep the repository private.
+diff --git a/bot/ai.py b/bot/ai.py
+index e9b2286..7840be2 100644
+--- a/bot/ai.py
++++ b/bot/ai.py
+@@ -3,20 +3,26 @@ import json, os, re
+ from pathlib import Path
+ import yaml
+ 
+-MODEL = "claude-sonnet-4-6"
+ CACHE = Path("answers_cache.json")
++AI = {"provider": "none", "model": "llama3.2", "url": "http://localhost:11434"}
+ 
+ 
+-def have_key():
+-    return bool(os.getenv("ANTHROPIC_API_KEY"))
++def configure(cfg):
++    AI.update((cfg or {}).get("ai", {}) or {})
++
++
++def enabled():
++    return AI["provider"] == "ollama"
+ 
+ 
+ def _ask(system, prompt, max_tokens=900):
+-    import anthropic
+-    r = anthropic.Anthropic().messages.create(
+-        model=MODEL, max_tokens=max_tokens, system=system,
+-        messages=[{"role": "user", "content": prompt}])
+-    return "".join(b.text for b in r.content if b.type == "text").strip()
++    """Free local LLM via Ollama (no API key, no cost). Raises on connection problems."""
++    import urllib.request
++    body = json.dumps({"model": AI["model"], "system": system, "prompt": prompt, "stream": False,
++                       "options": {"num_predict": max_tokens, "temperature": 0.2}}).encode()
++    req = urllib.request.Request(AI["url"].rstrip("/") + "/api/generate", body, {"Content-Type": "application/json"})
++    with urllib.request.urlopen(req, timeout=180) as r:
++        return json.loads(r.read())["response"].strip()
+ 
+ 
+ def read_resume(path):
+@@ -33,20 +39,42 @@ def read_resume(path):
+     return p.read_text(errors="ignore")
+ 
+ 
++def heuristic_profile(text):
++    """Free, offline extraction with regex. Good for contact details; check the rest in profile.yaml."""
++    p = {}
++    if m := re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", text): p["email"] = m.group(0)
++    if m := re.search(r"(\+?\d[\d\s\-()]{8,}\d)", text):
++        d = re.sub(r"\D", "", m.group(1)); p["phone"] = d[-10:] if len(d) > 10 else d
++    if m := re.search(r"linkedin\.com/in/[\w\-%]+", text, re.I): p["linkedin_url"] = "https://www." + m.group(0)
++    if m := re.search(r"github\.com/[\w\-]+", text, re.I): p["github_url"] = "https://" + m.group(0)
++    yrs = [int(x) for x in re.findall(r"(\d{1,2})\+?\s*(?:years|yrs)", text, re.I)]
++    if yrs: p["total_years_experience"] = max(yrs)
++    for line in text.splitlines():
++        w = line.strip().split()
++        if 2 <= len(w) <= 4 and all(x.replace(".", "").isalpha() for x in w):
++            p["full_name"], p["first_name"], p["last_name"] = " ".join(w), w[0], w[-1]
++            break
++    return p
++
++
+ def extract_profile(resume_path):
+-    """One-off: parse the resume into structured fields and save profile.json."""
++    """Resume -> profile.json. Uses regex always; adds a local LLM pass when Ollama is enabled."""
+     text = read_resume(resume_path)
+-    system = "You extract structured data from resumes. Reply with a single JSON object only."
+-    prompt = f"""Extract these keys from the resume (use null when absent, never invent):
++    data = heuristic_profile(text)
++    if enabled():
++        system = "You extract structured data from resumes. Reply with a single JSON object only."
++        prompt = f"""Extract these keys from the resume (use null when absent, never invent):
+ full_name, first_name, last_name, email, phone, city, state, country, zip, linkedin_url,
+ github_url, website_url, current_title, current_company, total_years_experience (number),
+ skills_years (object: skill -> estimated years), education (string), summary (2 sentences).
+ 
+ RESUME:
+-{text[:12000]}"""
+-    raw = _ask(system, prompt)
+-    m = re.search(r"\{.*\}", raw, re.S)
+-    data = json.loads(m.group(0))
++{text[:8000]}"""
++        try:
++            m = re.search(r"\{.*\}", _ask(system, prompt), re.S)
++            data.update({k: v for k, v in json.loads(m.group(0)).items() if v not in (None, "", [], {})})
++        except Exception as e:
++            print(f"   [ai] LLM extraction failed ({e}); using regex results only.")
+     Path("profile.json").write_text(json.dumps(data, indent=2))
+     return data
+ 
+@@ -74,7 +102,7 @@ def answer(profile, question, options, job):
+     cache = _cache()
+     if key in cache:
+         return cache[key]
+-    if not have_key():
++    if not enabled():
+         return None
+     system = ("You fill in job application forms for the candidate described in PROFILE. "
+               "Use only facts from the profile; sensible inferences are fine (e.g. years with a related tool) "
+diff --git a/bot/main.py b/bot/main.py
+index 16e937a..764bd3f 100644
+--- a/bot/main.py
++++ b/bot/main.py
+@@ -14,6 +14,7 @@ from tracker import Tracker, write_report, print_summary, export_repo_csv
+ def load_cfg():
+     """Run from the repo root. Titles come from config/job_titles.txt (shared with the tracker)."""
+     cfg = yaml.safe_load(open("config/bot_settings.yaml"))
++    ai.configure(cfg)
+     cfg["search"]["keywords"] = [l.strip() for l in open("config/job_titles.txt", encoding="utf-8") if l.strip()]
+     cfg["message"]["template"] = open(cfg["message"]["template_path"], encoding="utf-8").read()
+     return cfg
+@@ -98,8 +99,6 @@ def main():
+     a = ap.parse_args()
+     cfg = load_cfg()
+     if a.cmd == "setup":
+-        if not ai.have_key():
+-            raise SystemExit("Set ANTHROPIC_API_KEY first (or just fill profile.yaml manually).")
+         import json
+         print(json.dumps(ai.extract_profile(cfg["files"]["resume_path"]), indent=2))
+         print("\nSaved profile.json. Put corrections in profile.yaml (it overrides these values).")
+diff --git a/bot/requirements.txt b/bot/requirements.txt
+index 69fc3e9..6b74067 100644
+--- a/bot/requirements.txt
++++ b/bot/requirements.txt
+@@ -1,5 +1,4 @@
+ playwright>=1.47
+ pyyaml>=6.0
+-anthropic>=0.40
+ pypdf>=4.0
+ python-docx>=1.1
+diff --git a/config/bot_settings.yaml b/config/bot_settings.yaml
+index 2122555..6f8e156 100644
+--- a/config/bot_settings.yaml
++++ b/config/bot_settings.yaml
+@@ -19,6 +19,11 @@ files:
+   resume_path: resume/resume.pdf
+   profile_overrides: profile.yaml      # your own answers; override AI-extracted values
+ 
++ai:                            # 100% free options
++  provider: none               # none = profile.yaml + built-in rules only | ollama = free local AI
++  model: llama3.2              # any model you pulled with `ollama pull`
++  url: http://localhost:11434
++
+ message:
+   enabled: true
+   template_path: templates/auto_message.txt
+-- 
+2.43.0
+
+
+From 787d1859374dc5e3abc1ae34fb4a7e88a87f5309 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 10:36:21 +0000
+Subject: [PATCH 3/3] Add Windows setup/run scripts, EEO/shift/bachelor rules,
+ profile example
+
+---
+ README.md    | 14 ++++++--------
+ bot/apply.py | 12 +++++++++++-
+ run.ps1      | 13 +++++++++++++
+ setup.ps1    | 17 +++++++++++++++++
+ 4 files changed, 47 insertions(+), 9 deletions(-)
+ create mode 100644 run.ps1
+ create mode 100644 setup.ps1
+
+diff --git a/README.md b/README.md
+index 5f3c229..76f738a 100644
+--- a/README.md
++++ b/README.md
+@@ -39,14 +39,12 @@ Runs in your own visible Chrome window via Playwright. Flow:
+ 5. **Report.** `reports/report_<run>.html` plus rows appended to `reports/application_report.csv` and `board.csv`. Use "Import bot report CSV" in `index.html` to view them in the tracker.
+ 
+ ```powershell
+-pip install -r bot/requirements.txt
+-playwright install chromium
+-copy bot\profile.example.yaml profile.yaml    # fill in your real answers
+-# put your resume at resume/resume.pdf
+-python bot/main.py setup                       # reads resume -> profile.json (review it)
+-python bot/main.py run --dry-run --max 3       # start here: fills forms, submits and sends nothing
+-python bot/main.py run                         # real run
+-python bot/main.py report --all
++# one time (Windows): installs Python packages + Chromium, reads your resume
++powershell -ExecutionPolicy Bypass -File .\setup.ps1
++# put your resume at resume\resume.pdf and your answers in profile.yaml (see bot\profile.example.yaml)
++.\run.ps1 -DryRun -Max 3     # safe test: fills forms, submits and sends nothing
++.\run.ps1                    # real run (log in to LinkedIn by hand the first time)
++.\run.ps1 -Report            # rebuild the report from all history
+ ```
+ 
+ Settings: `config/bot_settings.yaml` (limits, filters, delays). Defaults are conservative (20 applications per run, 30 per day, random delays).
+diff --git a/bot/apply.py b/bot/apply.py
+index fa5f216..6580ff4 100644
+--- a/bot/apply.py
++++ b/bot/apply.py
+@@ -47,7 +47,10 @@ def rule_answer(label, p):
+     if has("sponsor"): return yn(g("requires_sponsorship", False))
+     if has("authorized", "authorised", "legally", "eligible to work", "right to work"): return yn(g("work_authorized", True))
+     if has("relocate"): return yn(g("willing_to_relocate", False))
+-    if has("remote"): return "Yes"
++    if has("remote", "hybrid", "on-site", "onsite"): return "Yes" if g("open_to_remote", True) else "No"
++    if has("shift"): return yn(g("flexible_shifts", True))
++    if has("bachelor"): return "Yes"
++    if has("gender", "race", "ethnic", "veteran", "disability", "pronoun"): return "__decline__"
+     if has("current title", "job title", "headline"): return _val(g("current_title"))
+     if has("current company", "current employer"): return _val(g("current_company"))
+     return None
+@@ -56,6 +59,11 @@ def rule_answer(label, p):
+ def pick_index(options, ans):
+     if ans is None or not options:
+         return None
++    if ans == "__decline__":  # EEO questions: choose "prefer not to say" style option if present
++        for i, o in enumerate(options):
++            if any(k in o.lower() for k in ("decline", "prefer not", "do not wish", "not to say", "don't wish", "not want")):
++                return i
++        return None
+     a = ans.lower().strip()
+     norm = [o.lower().strip() for o in options]
+     if a in norm:
+@@ -76,6 +84,8 @@ def decide(label, options, profile, job, use_ai=True):
+     if options:
+         if pick_index(options, ans) is None:
+             ans = ai.answer(profile, label, options, job) if use_ai else None
++    elif ans == "__decline__":
++        ans = None
+     elif ans is None and use_ai:
+         ans = ai.answer(profile, label, None, job)
+     return ans
+diff --git a/run.ps1 b/run.ps1
+new file mode 100644
+index 0000000..3ab3ecd
+--- /dev/null
++++ b/run.ps1
+@@ -0,0 +1,13 @@
++# Usage:  .\run.ps1 -DryRun            (safe test: fills forms, submits nothing)
++#         .\run.ps1                    (real run)
++#         .\run.ps1 -Max 5             (limit applications)
++#         .\run.ps1 -Report            (rebuild report from all history)
++param([switch]$DryRun, [int]$Max = 0, [switch]$Report)
++$py = ".\.venv\Scripts\python.exe"
++if (-not (Test-Path $py)) { Write-Host "Run setup.ps1 first." -ForegroundColor Red; exit 1 }
++if ($Report) { & $py bot\main.py report --all; exit }
++if (-not (Test-Path "resume\resume.pdf")) { Write-Host "Missing resume\resume.pdf" -ForegroundColor Red; exit 1 }
++$args2 = @("bot\main.py", "run")
++if ($DryRun) { $args2 += "--dry-run" }
++if ($Max -gt 0) { $args2 += @("--max", $Max) }
++& $py @args2
+diff --git a/setup.ps1 b/setup.ps1
+new file mode 100644
+index 0000000..087caf5
+--- /dev/null
++++ b/setup.ps1
+@@ -0,0 +1,17 @@
++# One-time setup (Windows). Run from the repo folder:
++#   powershell -ExecutionPolicy Bypass -File .\setup.ps1
++$ErrorActionPreference = "Stop"
++if (-not (Get-Command py -ErrorAction SilentlyContinue) -and -not (Get-Command python -ErrorAction SilentlyContinue)) {
++  Write-Host "Python 3.10+ not found. Install it from https://www.python.org/downloads/ (tick 'Add to PATH'), then re-run." -ForegroundColor Red; exit 1 }
++$py = if (Get-Command py -ErrorAction SilentlyContinue) { "py -3" } else { "python" }
++Invoke-Expression "$py -m venv .venv"
++& .\.venv\Scripts\python.exe -m pip install --upgrade pip -q
++& .\.venv\Scripts\python.exe -m pip install -r bot\requirements.txt -q
++& .\.venv\Scripts\python.exe -m playwright install chromium
++New-Item -ItemType Directory -Force resume | Out-Null
++if (-not (Test-Path "resume\resume.pdf")) {
++  Write-Host "`nPut your resume at resume\resume.pdf (PDF), then run .\run.ps1 -DryRun" -ForegroundColor Yellow
++} else {
++  & .\.venv\Scripts\python.exe bot\main.py setup
++}
++Write-Host "`nSetup done." -ForegroundColor Green
+-- 
+2.43.0
+

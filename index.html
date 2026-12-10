@@ -11,9 +11,9 @@
   <main class="shell">
     <header>
       <div><p class="eyebrow">LOCAL JOB SEARCH WORKSPACE</p><h1>Easy Apply tracker</h1><p class="muted">Track roles, application outcomes, and recruiter outreach in one place.</p></div>
-      <button id="export-button" class="secondary">Export report CSV</button>
+      <div><button id="import-button" class="secondary">Import bot report CSV</button> <button id="export-button" class="secondary">Export report CSV</button><input id="import-file" type="file" accept=".csv" hidden></div>
     </header>
-    <section class="notice"><strong>Manual workflow:</strong> Search and apply on LinkedIn yourself. This app does not ask for or store LinkedIn credentials, submit applications, or send messages.</section>
+    <section class="notice"><strong>How it works:</strong> The optional bot in <code>bot/</code> applies and messages recruiters from your own logged-in browser; this app only tracks results. It never asks for or stores LinkedIn credentials. Import <code>reports/application_report.csv</code> to see bot runs here.</section>
     <section class="panel filters">
       <label>Target title<select id="title-filter"><option value="">All titles</option></select></label>
       <label>Status<select id="status-filter"><option value="">All statuses</option><option>To review</option><option>Ready to apply</option><option>Applied</option><option>Follow-up</option><option>Closed</option><option>Missed</option></select></label>

@@ -3,3 +3,14 @@ Thumbs.db
 .env
 *.pem
 secrets*
+
+# Auto-apply bot: never commit these (they contain your LinkedIn session and personal data)
+.session/
+bot/__pycache__/
+data/
+resume/
+profile.json
+profile.yaml
+answers_cache.json
+reports/report_*.html
+reports/report_*.csv
