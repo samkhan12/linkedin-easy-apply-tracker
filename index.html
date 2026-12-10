@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Easy Apply Job Tracker</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <div><p class="eyebrow">LOCAL JOB SEARCH WORKSPACE</p><h1>Easy Apply tracker</h1><p class="muted">Track roles, application outcomes, and recruiter outreach in one place.</p></div>
+      <button id="export-button" class="secondary">Export report CSV</button>
+    </header>
+    <section class="notice"><strong>Manual workflow:</strong> Search and apply on LinkedIn yourself. This app does not ask for or store LinkedIn credentials, submit applications, or send messages.</section>
+    <section class="panel filters">
+      <label>Target title<select id="title-filter"><option value="">All titles</option></select></label>
+      <label>Status<select id="status-filter"><option value="">All statuses</option><option>To review</option><option>Ready to apply</option><option>Applied</option><option>Follow-up</option><option>Closed</option><option>Missed</option></select></label>
+      <label class="search">Search<input id="search-filter" type="search" placeholder="Company, title, notes…"></label>
+      <span class="filter-note">LinkedIn search settings: Past Week · Easy Apply</span>
+    </section>
+    <section class="panel"><h2>Add a job</h2>
+      <form id="job-form">
+        <label>Job title<input name="title" list="target-titles" required placeholder="e.g. QA Lead"><datalist id="target-titles"></datalist></label>
+        <label>Company<input name="company" required></label>
+        <label>Location<input name="location"></label>
+        <label>Job URL<input name="url" type="url" placeholder="https://…"></label>
+        <label>Date found<input name="dateFound" type="date"></label>
+        <label>Status<select name="status"><option>To review</option><option>Ready to apply</option><option>Applied</option><option>Follow-up</option><option>Closed</option><option>Missed</option></select></label>
+        <label>Applied on<input name="appliedOn" type="date"></label>
+        <label>Recruiter name<input name="recruiter"></label>
+        <label>Public contact source<input name="contactSource" placeholder="Job description or profile URL"></label>
+        <label>Message status<select name="messageStatus"><option>Not available</option><option>Drafted</option><option>Sent by user</option><option>Skipped</option></select></label>
+        <label>Missed reason<input name="missedReason" placeholder="Optional explanation"></label>
+        <label class="wide">Notes<textarea name="notes" rows="2"></textarea></label>
+        <div class="wide actions"><button type="submit">Add to tracker</button><span id="form-feedback" aria-live="polite"></span></div>
+      </form>
+    </section>
+    <section class="summary" id="summary" aria-live="polite"></section>
+    <section class="panel"><div class="table-head"><h2>Job board</h2><span id="row-count" class="muted"></span></div>
+      <div class="table-wrap"><table><thead><tr><th>Role</th><th>Company</th><th>Status</th><th>Applied</th><th>Recruiter message</th><th>Actions</th></tr></thead><tbody id="job-rows"></tbody></table></div>
+      <p id="empty-state" class="muted empty" hidden>No jobs match yet. Add a role above after reviewing it on LinkedIn.</p>
+    </section>
+    <footer>Data stays in this browser on this device. Export a CSV backup regularly. Avoid entering passwords or sensitive personal information.</footer>
+  </main>
+</body>
+</html>
