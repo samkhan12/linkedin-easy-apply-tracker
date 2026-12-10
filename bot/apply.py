@@ -190,24 +190,61 @@ async def discard(page):
         await page.keyboard.press("Escape")
 
 
+APPLY_SEL = ("button.jobs-apply-button, a.jobs-apply-button, button[aria-label*='Easy Apply' i], "
+             "a[aria-label*='Easy Apply' i], [role='button'][aria-label*='Easy Apply' i]")
+
+
+async def find_apply_button(page, timeout=9000):
+    loc = page.locator(APPLY_SEL)
+    try:
+        await loc.first.wait_for(state="visible", timeout=timeout)
+        return loc.first
+    except Exception:
+        pass
+    alt = page.get_by_role("button", name=re.compile(r"easy apply", re.I)).or_(
+        page.get_by_role("link", name=re.compile(r"easy apply", re.I)))
+    return alt.first if await alt.count() else None
+
+
+async def debug_snapshot(page, job, tag):
+    """Save a screenshot and list visible buttons, so selectors can be fixed from real output."""
+    from pathlib import Path
+    Path("data/debug").mkdir(parents=True, exist_ok=True)
+    f = f"data/debug/{job['id']}_{tag}.png"
+    try:
+        await page.screenshot(path=f)
+    except Exception:
+        f = "(screenshot failed)"
+    try:
+        labels = await page.eval_on_selector_all(
+            "button, a[role=button], a[aria-label]",
+            "els=>els.filter(e=>e.offsetParent).map(e=>(e.getAttribute('aria-label')||e.innerText||'').trim().slice(0,60)).filter(Boolean).slice(0,30)")
+    except Exception:
+        labels = []
+    print(f"   [debug] screenshot: {f}\n   [debug] visible buttons: {labels}")
+
+
 async def easy_apply(page, job, profile, cfg, resume_path, dry_run=False):
     """Returns (status, reason). status: applied | dry_run | skipped | failed | already_applied | external."""
-    body = (await page.locator("main").first.inner_text()).lower() if await page.locator("main").count() else ""
-    btn = page.locator("button.jobs-apply-button, button:has-text('Easy Apply')").first
-    if not await btn.count():
-        if "applied" in body and "application submitted" in body or await page.locator("text=/Applied\\s+\\d/").count():
+    btn = await find_apply_button(page)
+    if btn is None:
+        if await page.locator("text=/^\\s*Applied\\s*$/, text=/See application status/i").count():
             return "already_applied", "LinkedIn shows this job as applied"
-        return "external", "No Easy Apply button (external application)"
-    if "easy apply" not in clean(await btn.inner_text()).lower():
-        return "external", "Apply button leads to company site"
+        await debug_snapshot(page, job, "no-easy-apply")
+        return "external", "No Easy Apply button found on the job page"
 
+    await btn.scroll_into_view_if_needed()
     await btn.click()
     await pause(cfg)
-    modal = page.locator("div.jobs-easy-apply-modal, div[role='dialog']").first
     try:
-        await modal.wait_for(timeout=8000)
+        await page.wait_for_selector("div.jobs-easy-apply-modal, div[role='dialog']", timeout=8000)
+        modal = page.locator("div.jobs-easy-apply-modal, div[role='dialog']").first
     except Exception:
-        return "failed", "Easy Apply dialog did not open"
+        if "/apply" in page.url:  # full-page apply flow instead of a pop-up
+            modal = page.locator("main, body").first
+        else:
+            await debug_snapshot(page, job, "no-dialog")
+            return "failed", "Easy Apply dialog did not open"
 
     for _ in range(cfg["limits"]["max_form_steps"]):
         missing = await fill_modal(page, modal, profile, job, resume_path)

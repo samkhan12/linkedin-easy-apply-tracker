@@ -49,7 +49,9 @@ async def run(cfg, dry_run, max_apps):
                     print(f"\n[{kw}] page {pg + 1}")
                     cards = await li.search_cards(page, cfg, kw, pg)
                     if not cards:
+                        print("   no jobs found on this page")
                         break
+                    print(f"   {len(cards)} jobs on page")
                     for c in cards:
                         if applied >= max_apps or (not dry_run and db.applied_today() >= lim["max_applications_per_day"]):
                             print("Limit reached, stopping.")
@@ -63,6 +65,7 @@ async def run(cfg, dry_run, max_apps):
                             continue
                         if not li.title_ok(c["title"], cfg):
                             db.log(run_id, job, "skipped", "Title did not match filters")
+                            print(f" - skipped (title): {c['title']}")
                             continue
 
                         await li.open_job(page, job)

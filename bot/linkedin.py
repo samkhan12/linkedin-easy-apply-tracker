@@ -5,10 +5,16 @@ DATE_MAP = {"past_24h": "r86400", "past_week": "r604800", "past_month": "r259200
 
 
 async def is_logged_in(page):
-    u = page.url
-    if any(x in u for x in ("/login", "authwall", "checkpoint", "/uas/", "signup")):
+    """Logged in = not on a login/checkpoint page AND LinkedIn's session cookie (li_at) exists."""
+    if any(x in page.url for x in ("/login", "authwall", "checkpoint", "/uas/", "signup")):
         return False
-    return await page.locator("#global-nav, nav.global-nav, header.global-nav").count() > 0
+    try:
+        cookies = await page.context.cookies("https://www.linkedin.com")
+        if any(c["name"] == "li_at" for c in cookies):
+            return True
+    except Exception:
+        pass
+    return await page.locator("#global-nav, nav.global-nav, header.global-nav, [data-test-global-nav-link]").count() > 0
 
 
 async def wait_for_human(page, what, timeout_s=300):

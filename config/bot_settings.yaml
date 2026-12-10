@@ -1,7 +1,7 @@
 # Bot settings. Target titles are read from config/job_titles.txt (shared with the tracker).
 # Search filters match config/search_settings.txt: Past week + Easy Apply.
 search:
-  location: ""                 # e.g. "India" or "Remote"; blank = LinkedIn default
+  location: "India"            # wider than your profile city; use "" for LinkedIn default (Lucknow) or "Remote"
   date_posted: past_week       # past_24h | past_week | past_month
   easy_apply_only: true
   max_pages_per_keyword: 3     # 25 jobs per page
