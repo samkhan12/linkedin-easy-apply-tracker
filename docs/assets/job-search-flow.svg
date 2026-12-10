@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="250" viewBox="0 0 1000 250" role="img" aria-labelledby="title description">
+  <title id="title">Job search workflow</title>
+  <desc id="description">An animated path connects search, apply, and track.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" x2="1" y1="0" y2="1">
+      <stop offset="0" stop-color="#101b2d"/>
+      <stop offset="1" stop-color="#1b3150"/>
+    </linearGradient>
+    <linearGradient id="path" x1="0" x2="1">
+      <stop offset="0" stop-color="#63d2b0"/>
+      <stop offset="1" stop-color="#78a9ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="1000" height="250" rx="24" fill="url(#background)"/>
+  <text x="54" y="52" fill="#9fb4d0" font-family="Segoe UI,Arial,sans-serif" font-size="13" font-weight="700" letter-spacing="2">YOUR APPLICATION WORKFLOW</text>
+  <path d="M170 125 H830" fill="none" stroke="#3b506b" stroke-width="5" stroke-linecap="round"/>
+  <path d="M170 125 H830" fill="none" stroke="url(#path)" stroke-width="5" stroke-linecap="round" stroke-dasharray="14 22">
+    <animate attributeName="stroke-dashoffset" from="0" to="-72" dur="2.4s" repeatCount="indefinite"/>
+  </path>
+  <g font-family="Segoe UI,Arial,sans-serif" text-anchor="middle">
+    <g>
+      <circle cx="170" cy="125" r="22" fill="#183c49" stroke="#63d2b0" stroke-width="3"/>
+      <circle cx="170" cy="125" r="22" fill="none" stroke="#63d2b0" stroke-width="2" opacity=".55">
+        <animate attributeName="r" values="22;31;22" dur="2.8s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values=".55;0;.55" dur="2.8s" repeatCount="indefinite"/>
+      </circle>
+      <text x="170" y="132" fill="#d9fff3" font-size="20" font-weight="700">1</text>
+      <text x="170" y="183" fill="#f3f7ff" font-size="18" font-weight="700">Search</text>
+      <text x="170" y="207" fill="#a9bbd4" font-size="12">Ordered job cards</text>
+    </g>
+    <g>
+      <circle cx="500" cy="125" r="22" fill="#263752" stroke="#78a9ff" stroke-width="3"/>
+      <circle cx="500" cy="125" r="22" fill="none" stroke="#78a9ff" stroke-width="2" opacity=".5">
+        <animate attributeName="r" values="22;31;22" dur="2.8s" begin=".9s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values=".5;0;.5" dur="2.8s" begin=".9s" repeatCount="indefinite"/>
+      </circle>
+      <text x="500" y="132" fill="#e1ebff" font-size="20" font-weight="700">2</text>
+      <text x="500" y="183" fill="#f3f7ff" font-size="18" font-weight="700">Apply</text>
+      <text x="500" y="207" fill="#a9bbd4" font-size="12">Answer, review, submit</text>
+    </g>
+    <g>
+      <circle cx="830" cy="125" r="22" fill="#263752" stroke="#b09bff" stroke-width="3"/>
+      <circle cx="830" cy="125" r="22" fill="none" stroke="#b09bff" stroke-width="2" opacity=".5">
+        <animate attributeName="r" values="22;31;22" dur="2.8s" begin="1.8s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" values=".5;0;.5" dur="2.8s" begin="1.8s" repeatCount="indefinite"/>
+      </circle>
+      <text x="830" y="132" fill="#eee8ff" font-size="20" font-weight="700">3</text>
+      <text x="830" y="183" fill="#f3f7ff" font-size="18" font-weight="700">Track</text>
+      <text x="830" y="207" fill="#a9bbd4" font-size="12">Reports and follow-up</text>
+    </g>
+  </g>
+</svg>

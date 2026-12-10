@@ -1,10 +1,11 @@
 # Bot settings. Target titles are read from config/job_titles.txt (shared with the tracker).
 # Search filters match config/search_settings.txt: Past week + Easy Apply.
 search:
-  location: "India"            # wider than your profile city; use "" for LinkedIn default (Lucknow) or "Remote"
+  location: "India"
+  location_geo_id: "102713980"  # LinkedIn geoId for India; avoids defaulting to Greater Lucknow Area
   date_posted: past_week       # past_24h | past_week | past_month
   easy_apply_only: true
-  max_pages_per_keyword: 3     # 25 jobs per page
+  max_pages_per_keyword: 0     # 25 jobs per page; 0 searches until results are exhausted
   title_include_any: ["qa", "quality", "test", "functional"]
   title_exclude: ["intern", "junior", "trainee", "fresher"]
 
@@ -20,10 +21,10 @@ files:
   profile_overrides: profile.yaml      # your own answers; override AI-extracted values
 
 ai:                            # 100% free options
-  provider: none               # none = profile.yaml + built-in rules only | ollama = free local AI
-  model: llama3.2              # any model you pulled with `ollama pull`
+  provider: ollama             # local free AI; requires Ollama running
+  model: gemma4:e4b            # installed local model
   url: http://localhost:11434
 
 message:
-  enabled: true
+  enabled: true                # message hiring-team recruiter only after a confirmed application
   template_path: templates/auto_message.txt
